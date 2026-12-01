@@ -271,7 +271,8 @@ async function allerEcranNom() {
   $("nomsVide").classList.remove("hidden");
   $("nomsVide").textContent = "Chargement de la liste…";
   const employes = await chargerEmployes();
-  const liste = employes.filter(e => !e.restaurant || e.restaurant === restoChoisi);
+  const norm = s => (s || "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  const liste = employes.filter(e => !e.restaurant || norm(e.restaurant) === norm(restoChoisi));   // tolère « L'olivier » / « L’Olivier »
   $("nomsVide").classList.add("hidden");
   if (!liste.length) {
     $("nomsVide").textContent = "Liste des employés indisponible. Vérifie ta connexion ou vois avec la direction.";
