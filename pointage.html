@@ -201,6 +201,11 @@
       <button class="btn-annuler" onclick="fermerConfirm()">Annuler</button>
       <button class="btn-confirmer" id="btnConfirmer">Confirmer</button>
     </div>
+    <div class="actions hidden" id="actionsPoste" style="flex-direction:column">
+      <button class="btn-confirmer" onclick="choisirPoste('cuisine')">Je suis en cuisine</button>
+      <button class="btn-confirmer" style="background:#1a7f4e" onclick="choisirPoste('salle')">Je suis en salle</button>
+      <button class="btn-annuler" onclick="fermerConfirm()">Annuler</button>
+    </div>
   </div>
 </div>
 
@@ -225,7 +230,10 @@ const CONFIG = {
   },
   EMPLOYES_CSV: "https://docs.google.com/spreadsheets/d/e/2PACX-1vR6oPBgPit_BDcvF9VIK-Vx_fo59vZoGhckmj1b487xgzRFS8XcTNE-IJVAe3xnxL5vutth2VKMnInJ/pub?gid=506935648&single=true&output=csv",
   ZONE: { lat: 48.82773, lon: 2.35036, rayon: 150 },  // 11-13 rue de la Butte aux Cailles
-  RESTAURANTS: ["L'Olivier", "Le Merle", "JBC"]
+  RESTAURANTS: ["L'Olivier", "Le Merle", "JBC"],
+  // Kacy 01/12/2026 : ces employés choisissent leur poste à l'arrivée (cuisine : 18h30, salle : 19h).
+  // Le poste part dans la colonne Localisation (« - POSTE cuisine » / « - POSTE salle ») ; l'action reste « Début de service ».
+  DOUBLE_POSTE: ["Meetoo Madiihah", "Hammouche Samy"]
 };
 /* ================================================= */
 
@@ -367,11 +375,21 @@ setInterval(tick, 1000); tick();
 $("btnArrivee").onclick = () => ouvrirConfirm("Début de service");
 $("btnDepart").onclick  = () => ouvrirConfirm("Fin de service");
 
+let posteEnCours = "";
+function doublePoste() {
+  const n = s => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  return (CONFIG.DOUBLE_POSTE || []).some(x => n(x) === n(profil && profil.nom));
+}
+function choisirPoste(poste) { posteEnCours = poste; fermerConfirm(); lancerPointage(actionEnCours); }
 function ouvrirConfirm(action) {
   actionEnCours = action;
+  posteEnCours = "";
+  const choix = action === "Début de service" && doublePoste();
+  $("actionsPoste").classList.toggle("hidden", !choix);
+  document.querySelector("#voileConfirm .actions:not(#actionsPoste)").classList.toggle("hidden", choix);
   const h = new Date().toLocaleTimeString("fr-FR", { hour:"2-digit", minute:"2-digit" });
   $("confirmTitre").textContent = action;
-  $("confirmTexte").textContent = profil.nom + " — " + profil.restaurant + "\nConfirmer le pointage de " + h + " ?";
+  $("confirmTexte").textContent = profil.nom + " — " + profil.restaurant + "\n" + (choix ? "Pointage de " + h + " : tu es en cuisine ou en salle ?" : "Confirmer le pointage de " + h + " ?");
   $("voileConfirm").classList.remove("hidden");
 }
 function fermerConfirm() { $("voileConfirm").classList.add("hidden"); }
@@ -426,6 +444,7 @@ async function lancerPointage(action) {
     horodatage: new Date().toISOString(),
     heureLocale: new Date().toLocaleTimeString("fr-FR", { hour:"2-digit", minute:"2-digit" }),
     nom: profil.nom, restaurant: profil.restaurant, action,
+    poste: action === "Début de service" ? posteEnCours : "",
     lat, lon, prec, dist, statut
   };
 
@@ -471,6 +490,7 @@ async function envoyerFormulaire(p) {
   if (!CONFIG.FORM_ACTION) return false;
   let loc = p.statut;
   if (p.lat) loc += " - " + p.dist + " m - " + p.lat + "," + p.lon + " ±" + p.prec + "m";
+  if (p.poste) loc += " - POSTE " + p.poste;
   if (p.heurePointage) loc += " (pointé à " + p.heurePointage + ", transmis plus tard)";
   const d = new URLSearchParams();
   d.append(CONFIG.ENTRIES.employe, p.nom);
