@@ -3,7 +3,6 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-<meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#1F4E79">
 <title>Pointage — Butte aux Cailles</title>
 <style>
@@ -148,21 +147,6 @@
     </div>
   </section>
 
-  <!-- ÉCRAN caché : générateur d'empreintes pour le Google Sheet (ouvrir pointage.html#generateur) -->
-  <section id="ecranHash" class="hidden">
-    <div class="card">
-      <div class="titre">Générateur d'empreintes (direction)</div>
-      <p style="font-size:.88rem;color:#4a5568;margin-bottom:12px;">
-        Tape un code personnel : l'empreinte à coller dans la colonne « code »
-        du Google Sheet s'affiche. Le code lui-même n'apparaîtra plus dans le CSV publié.
-      </p>
-      <input id="hashInput" type="text" inputmode="numeric" autocomplete="off" placeholder="Code personnel"
-             style="width:100%;padding:14px;font-size:1.2rem;text-align:center;border:1.5px solid #d5d9e0;border-radius:11px;margin-bottom:10px;">
-      <button class="btn-fermer" style="margin-top:4px" onclick="genererHash()">Générer l'empreinte</button>
-      <div id="hashSortie" class="hidden" style="margin-top:14px;padding:12px;background:#fafbfc;border:1.5px solid #d5d9e0;border-radius:11px;font-family:monospace;font-size:.78rem;word-break:break-all;"></div>
-    </div>
-  </section>
-
   <!-- ÉCRAN 3 : pointage -->
   <section id="ecranPointage" class="hidden">
     <div class="bandeau-attente hidden" id="bandeauAttente"></div>
@@ -201,6 +185,11 @@
       <button class="btn-annuler" onclick="fermerConfirm()">Annuler</button>
       <button class="btn-confirmer" id="btnConfirmer">Confirmer</button>
     </div>
+    <div class="actions hidden" id="actionsPoste" style="flex-direction:column">
+      <button class="btn-confirmer" onclick="choisirPoste('cuisine')">Je suis en cuisine</button>
+      <button class="btn-confirmer" style="background:#1a7f4e" onclick="choisirPoste('salle')">Je suis en salle</button>
+      <button class="btn-annuler" onclick="fermerConfirm()">Annuler</button>
+    </div>
   </div>
 </div>
 
@@ -225,7 +214,10 @@ const CONFIG = {
   },
   EMPLOYES_CSV: "https://docs.google.com/spreadsheets/d/e/2PACX-1vR6oPBgPit_BDcvF9VIK-Vx_fo59vZoGhckmj1b487xgzRFS8XcTNE-IJVAe3xnxL5vutth2VKMnInJ/pub?gid=506935648&single=true&output=csv",
   ZONE: { lat: 48.82773, lon: 2.35036, rayon: 150 },  // 11-13 rue de la Butte aux Cailles
-  RESTAURANTS: ["L'Olivier", "Le Merle", "JBC"]
+  RESTAURANTS: ["L'Olivier", "Le Merle", "JBC"],
+  // Kacy 01/12/2026 : ces employés choisissent leur poste à l'arrivée (cuisine : 18h30, salle : 19h).
+  // Le poste part dans la colonne Localisation (« - POSTE cuisine » / « - POSTE salle ») ; l'action reste « Début de service ».
+  DOUBLE_POSTE: ["Meetoo Madiihah", "Hammouche Samy"]
 };
 /* ================================================= */
 
@@ -242,7 +234,7 @@ let envoiEnCours = false;
 
 /* ---------- Navigation écrans ---------- */
 function montrer(ecran) {
-  ["ecranResto","ecranNom","ecranCode","ecranPointage","ecranHash"].forEach(e => $(e).classList.add("hidden"));
+  ["ecranResto","ecranNom","ecranCode","ecranPointage"].forEach(e => $(e).classList.add("hidden"));
   $(ecran).classList.remove("hidden");
 }
 let candidat = null;
@@ -263,7 +255,8 @@ async function allerEcranNom() {
   $("nomsVide").classList.remove("hidden");
   $("nomsVide").textContent = "Chargement de la liste…";
   const employes = await chargerEmployes();
-  const liste = employes.filter(e => !e.restaurant || e.restaurant === restoChoisi);
+  const norm = s => (s || "").toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
+  const liste = employes.filter(e => !e.restaurant || norm(e.restaurant) === norm(restoChoisi));   // tolère « L'olivier » / « L’Olivier »
   $("nomsVide").classList.add("hidden");
   if (!liste.length) {
     $("nomsVide").textContent = "Liste des employés indisponible. Vérifie ta connexion ou vois avec la direction.";
@@ -293,25 +286,8 @@ function allerEcranCode() {
   montrer("ecranCode");
   $("codeInput").focus();
 }
-/* Codes hachés : la colonne "code" du Google Sheet peut contenir
-   soit le code en clair, soit son empreinte SHA-256 (64 caractères
-   hexadécimaux, générée via pointage.html#generateur) — ainsi les
-   codes ne sont plus lisibles dans le CSV publié. */
-const EST_HASH = c => /^[0-9a-f]{64}$/i.test(c || "");
-async function sha256(txt) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
-}
-async function codeCorrect(saisie, attendu) {
-  if (!attendu) return true;
-  if (EST_HASH(attendu)) {
-    try { return (await sha256(saisie)).toLowerCase() === attendu.toLowerCase(); }
-    catch (e) { return false; }   // crypto indisponible (page servie hors HTTPS)
-  }
-  return saisie === attendu;
-}
-async function validerCode() {
-  if (await codeCorrect($("codeInput").value.trim(), candidat.code)) { enregistrerProfil(); }
+function validerCode() {
+  if ($("codeInput").value.trim() === candidat.code) { enregistrerProfil(); }
   else {
     $("codeErreur").classList.remove("hidden");
     $("codeInput").value = "";
@@ -367,11 +343,21 @@ setInterval(tick, 1000); tick();
 $("btnArrivee").onclick = () => ouvrirConfirm("Début de service");
 $("btnDepart").onclick  = () => ouvrirConfirm("Fin de service");
 
+let posteEnCours = "";
+function doublePoste() {
+  const n = s => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+  return (CONFIG.DOUBLE_POSTE || []).some(x => n(x) === n(profil && profil.nom));
+}
+function choisirPoste(poste) { posteEnCours = poste; fermerConfirm(); lancerPointage(actionEnCours); }
 function ouvrirConfirm(action) {
   actionEnCours = action;
+  posteEnCours = "";
+  const choix = action === "Début de service" && doublePoste();
+  $("actionsPoste").classList.toggle("hidden", !choix);
+  document.querySelector("#voileConfirm .actions:not(#actionsPoste)").classList.toggle("hidden", choix);
   const h = new Date().toLocaleTimeString("fr-FR", { hour:"2-digit", minute:"2-digit" });
   $("confirmTitre").textContent = action;
-  $("confirmTexte").textContent = profil.nom + " — " + profil.restaurant + "\nConfirmer le pointage de " + h + " ?";
+  $("confirmTexte").textContent = profil.nom + " — " + profil.restaurant + "\n" + (choix ? "Pointage de " + h + " : tu es en cuisine ou en salle ?" : "Confirmer le pointage de " + h + " ?");
   $("voileConfirm").classList.remove("hidden");
 }
 function fermerConfirm() { $("voileConfirm").classList.add("hidden"); }
@@ -426,6 +412,7 @@ async function lancerPointage(action) {
     horodatage: new Date().toISOString(),
     heureLocale: new Date().toLocaleTimeString("fr-FR", { hour:"2-digit", minute:"2-digit" }),
     nom: profil.nom, restaurant: profil.restaurant, action,
+    poste: action === "Début de service" ? posteEnCours : "",
     lat, lon, prec, dist, statut
   };
 
@@ -471,6 +458,7 @@ async function envoyerFormulaire(p) {
   if (!CONFIG.FORM_ACTION) return false;
   let loc = p.statut;
   if (p.lat) loc += " - " + p.dist + " m - " + p.lat + "," + p.lon + " ±" + p.prec + "m";
+  if (p.poste) loc += " - POSTE " + p.poste;
   if (p.heurePointage) loc += " (pointé à " + p.heurePointage + ", transmis plus tard)";
   const d = new URLSearchParams();
   d.append(CONFIG.ENTRIES.employe, p.nom);
@@ -540,22 +528,8 @@ function rafraichirHisto() {
   });
 }
 
-/* ---------- Générateur d'empreintes (écran caché) ---------- */
-async function genererHash() {
-  const code = $("hashInput").value.trim();
-  if (!code) return;
-  try {
-    $("hashSortie").textContent = await sha256(code);
-    $("hashSortie").classList.remove("hidden");
-  } catch (e) {
-    $("hashSortie").textContent = "Indisponible : ouvre la page en HTTPS (adresse en https://…).";
-    $("hashSortie").classList.remove("hidden");
-  }
-}
-
 /* ---------- Démarrage ---------- */
-if (location.hash === "#generateur") montrer("ecranHash");
-else if (profil) allerEcranPointage();
+if (profil) allerEcranPointage();
 else allerEcranResto();
 
 (async () => {
@@ -565,7 +539,7 @@ else allerEcranResto();
   if (pNom && (!profil || profil.nom !== pNom)) {
     const emp = await chargerEmployes();
     const e = emp.find(x => x.nom.toLowerCase() === pNom.toLowerCase());
-    if (e && (await codeCorrect(pCode, e.code))) {
+    if (e && (!e.code || e.code === pCode)) {
       profil = { nom: e.nom, restaurant: e.restaurant, code: e.code || "" };
       localStorage.setItem(LS_PROFIL, JSON.stringify(profil));
       allerEcranPointage();
